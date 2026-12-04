@@ -101,21 +101,96 @@ A standalone bot (`bot/verify_bot.py`) that verifies players against the officia
 
 ---
 
+## Installation
+
+The whole setup is automated by **`scripts/install.ps1`** (Windows — the only place
+Excel/VBA runs). One command downloads the latest workbook from GitHub Releases,
+injects your configuration into every VBA module, sets up the bot's Python
+environment, and imports the modules into the workbook for you.
+
+### 1. Configure once — single source of truth
+
+Copy `config.example.env` to `config.env` and fill in each value **one time**.
+Variables that are repeated across scripts (the Supercell API token lives in two
+modules, the announcement webhook in two more) are injected everywhere
+automatically — no more hunting through `.bas` files:
+
+```ini
+COC_API_TOKEN=...                  # developer.clashofclans.com (whitelist your IP!)
+CLAN_TAG=ABC123XY                  # installer derives both plain & %23-encoded forms
+DISCORD_WEBHOOK_ASSIGNMENTS=...    # SendPingsToDiscord.bas
+DISCORD_WEBHOOK_ANNOUNCEMENTS=...  # SendPingsToDiscord.bas + PublishToDiscord.bas
+DISCORD_ROLE_ID=...                # role @mentioned in announcements
+DISCORD_BOT_TOKEN=...              # -> written into bot/.env for verify_bot.py
+VERIFIED_ROLE_ID=...               # -> written into bot/.env
+PUBLIC_REPORT_DIR=C:\...\ClanOps   # where PublishToDiscord.bas saves Public_War_Log.xlsx
+```
+
+`config.env` and `bot/.env` are git-ignored so secrets never get committed.
+
+### 2. Run the installer
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+Pipeline steps (each printed as it runs):
+1. **Fetch workbook** — downloads the latest `.xlsm` asset from the [Releases page](https://github.com/ElsaCounteragent/clan-ops-analytics-tool/releases) (or pass `-Workbook C:\path\to\file.xlsm` to use a local copy).
+2. **Inject config** — `scripts/inject_config.py` replaces the placeholder constants in all `vba/*.bas` copies (`--check` flag does a dry run first).
+3. **Bot setup** — creates `bot\.venv`, installs `requirements.txt`, writes `bot\.env`.
+4. **Import modules** — automates Excel via a small VBScript to import every configured `.bas` into the workbook and save (needs *Trust access to the VBA project object model* under File → Options → Trust Center; skip with `-NoImport` and import manually via Alt+F11 → File → Import File).
+5. Prints the install folder layout and next steps.
+
+Everything lands in `.\clanops-install\` — the original repo files stay untouched.
+
+### 3. Updating
+
+Pull the new code and re-run the same command:
+
+```powershell
+git pull
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+Your `config.env` is reused, so an update takes seconds and can't drift between
+modules. A Linux/macOS helper (`scripts/install.sh`) does steps 1–3 for preparing
+the configured modules to carry to a Windows machine.
+
+### 4. Quick demo / smoke test
+
+```powershell
+# Preview what would be injected without touching anything:
+python scripts\inject_config.py --config config.env --check
+
+# Workbook: open clanops-install\ClanOps_*.xlsm, enable macros, run AutoScanLiveWar
+#   -> should pull live war data from the CoC API into the WarTracker sheet.
+
+# Bot: start it and post the verification panel in a test channel:
+cd clanops-install\bot ; .\.venv\Scripts\python verify_bot.py
+#   -> !spawn_verify (admin), then click "Verify Account" and complete the modal.
+
+# Webhooks: sanity-check them before wiring into the sheets:
+curl -X POST -H "Content-Type: application/json" -d "{\"content\":\"ClanOps test ping\"}" <your-webhook-url>
+```
+
+Expected results: the tracker sheet fills with attack data within the API rate
+budget, the bot DMs an ephemeral success message and applies the verified role,
+and each webhook posts exactly one grouped message.
+
+---
+
 ## Repository Structure
 
 ```text
-├── vba/
-│   ├── WarAssignments.bas        # Multi-phase war target optimizer
-│   ├── WarApiTracker.bas         # Live war API tracker and performance logger
-│   ├── CwlStrategyAssignment.bas # Bulk CWL strategy assignment tool
-│   ├── PublicReportPublisher.bas # Public report generator and Discord file uploader
-│   ├── DiscordNotifications.bas  # Batched Discord webhook notifications
-│   ├── DatabaseSync.bas          # Master database ETL synchronization
-│   └── CwlApiSync.bas            # Clan War League API data synchronization
+├── vba/                          # VBA modules (imported into the release workbook)
 ├── bot/
-│   └── verify_bot.py             # Discord verification bot (Python)
-├── .env.example                  # Template for required environment variables
+│   ├── verify_bot.py             # Discord verification bot (Python)
+│   └── requirements.txt          # Bot dependencies
+├── scripts/
+│   ├── install.ps1               # Windows one-shot installer/updater
+│   ├── install.sh                # Linux/macOS prep helper
+│   └── inject_config.py          # Single-source config injector for .bas + bot/.env
+├── config.example.env            # Template: set every variable ONCE here
+├── .env.example                  # Raw bot env template (used if you skip the installer)
 └── README.md
 ```
-## Download
-Download the latest workbook from the [Releases page](https://github.com/ElsaCounteragent/clan-ops-analytics-tool/releases).
