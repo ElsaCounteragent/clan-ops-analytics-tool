@@ -1,0 +1,7 @@
+# Secrets & generated installer output - never commit
+config.env
+bot/.env
+clanops-install/
+__pycache__/
+*.pyc
+.venv/
